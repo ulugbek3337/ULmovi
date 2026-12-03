@@ -121,7 +121,7 @@
         for (var row = 3; row < 26; row += 1) {
             var half = Math.floor(2 + row / 25 * 26);
             for (var col = center - half + 2; col <= center + half - 2; col += 1) {
-                if (hash(row + 8, col + 19) < .038) {
+                if (hash(row + 8, col + 19) < .075) {
                     var colorIndex = Math.floor(hash(row + 41, col + 7) * palette.length);
                     var symbolIndex = Math.floor(hash(row + 4, col + 71) * 4);
                     bulbs.set(row + ':' + col, {
