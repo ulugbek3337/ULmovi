@@ -1,7 +1,7 @@
 /* ULmovi New Year Canvas experience, adapted from owner-provided ASCII tree HTML. */
 (function () {
 'use strict';
-var SESSION_KEY = 'ulmovi:newyear-experience:dismissed:v2';
+var SESSION_KEY = 'ulmovi:newyear-experience:dismissed:v3';
 var palette = ['#ff477e','#ffd65a','#62eaff','#d99aff','#fff5cf','#ff8f54','#9dffad','#ff6bd6','#91a8ff'];
 var rand = function(min,max){return min+Math.random()*(max-min);};
 var hash = function(x,y,salt){
@@ -10,10 +10,24 @@ var hash = function(x,y,salt){
     n = Math.imul(n^(n>>>13),3266489917);
     return ((n^(n>>>16))>>>0)/4294967295;
 };
+function isNewYearSeason(date){
+    var month,day;
+    try{
+        var parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tashkent',month:'numeric',day:'numeric'}).formatToParts(date);
+        parts.forEach(function(part){
+            if(part.type==='month')month=Number(part.value);
+            if(part.type==='day')day=Number(part.value);
+        });
+    }catch(_){
+        month=date.getMonth()+1;day=date.getDate();
+    }
+    return (month===12&&day>=1)||(month===1&&day<=5);
+}
 function init(){
     var path=window.location.pathname||'/';
     var isHome=path==='/'||path.endsWith('/index.html')||path.endsWith('/');
     if(!isHome||!document.querySelector('.navbar')||!document.getElementById('moviesGrid'))return;
+    if(!isNewYearSeason(new Date()))return;
     try{if(window.sessionStorage.getItem(SESSION_KEY)==='1')return;window.sessionStorage.setItem(SESSION_KEY,'1');}catch(_){}
     var overlay=document.createElement('section');
     overlay.className='ulmovi-newyear';overlay.id='ulmoviNewYearExperience';
@@ -32,13 +46,14 @@ function init(){
     var musicButton=overlay.querySelector('[data-uny-music]');
     var musicLabel=overlay.querySelector('[data-uny-music-label]');
     var dismissButton=overlay.querySelector('[data-uny-dismiss]');
+    var hint=overlay.querySelector('.ulmovi-newyear__hint');
     var reduceMotion=Boolean(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     if(!ctx){overlay.remove();return;}
     var oldOverflow=document.body.style.overflow,oldFocus=document.activeElement;
     document.body.style.overflow='hidden';
     var W=0,H=0,dpr=1,font=10,cw=6.2,lineH=13,rows=34,centerX=0,topY=0,maxR=20,foliageEnd=28;
     var started=performance.now(),last=0,flakes=[],stars=[],bulbs=[],cells=[],shootingStar=null,nextShooting=0,rafId=0,active=true;
-    var audioContext=null,masterGain=null,musicTimer=null,nextLoopAt=0,musicPlaying=false;
+    var audioContext=null,masterGain=null,musicTimer=null,nextLoopAt=0,musicPlaying=false,musicStartPromise=null,seasonTimer=0;
     var tempo=116,beat=60/tempo,loopBeats=32;
     var noteHz={A3:220,B3:246.94,C4:261.63,D4:293.66,E4:329.63,F4:349.23,G4:392,A4:440,B4:493.88,C5:523.25,D5:587.33,E5:659.25,F5:698.46,G5:783.99};
     var melody=[
@@ -236,14 +251,42 @@ function init(){
         chords.forEach(function(chord,bar){var at=startAt+bar*4*beat;chord.notes.forEach(function(name,index){synthNote(noteHz[name]/2,at,3.7*beat,index===0?.022:.016,'triangle',false);});chord.arp.forEach(function(name,step){synthNote(noteHz[name]/2,at+step*beat,.46*beat,.014,'sine',false);});});
         nextLoopAt=startAt+loopBeats*beat;
     }
-    async function startMusic(){
+    function startMusic(){
+        if(musicPlaying)return Promise.resolve(true);
+        if(musicStartPromise)return musicStartPromise;
+        musicStartPromise=(async function(){
+            var AudioContextClass=window.AudioContext||window.webkitAudioContext;
+            if(!AudioContextClass)return false;
+            if(!audioContext){audioContext=new AudioContextClass();masterGain=audioContext.createGain();masterGain.gain.value=.0001;masterGain.connect(audioContext.destination);}
+            try{
+                if(audioContext.state!=='running'){
+                    await Promise.race([
+                        audioContext.resume(),
+                        new Promise(function(resolve){window.setTimeout(resolve,850);})
+                    ]);
+                }
+            }catch(_){return false;}
+            if(audioContext.state!=='running')return false;
+            var now=audioContext.currentTime;masterGain.gain.cancelScheduledValues(now);masterGain.gain.setTargetAtTime(.82,now,.18);
+            musicPlaying=true;musicButton.setAttribute('aria-pressed','true');musicButton.setAttribute('aria-label','Jingle Bells musiqasini o‘chirish');musicLabel.textContent='♫ JINGLE BELLS';
+            nextLoopAt=audioContext.currentTime+.12;scheduleMusicLoop(nextLoopAt);window.clearInterval(musicTimer);
+            musicTimer=window.setInterval(function(){if(!musicPlaying||!audioContext||!active)return;while(nextLoopAt<audioContext.currentTime+1.1)scheduleMusicLoop(nextLoopAt);},220);
+            return true;
+        })();
+        var attempt=musicStartPromise;
+        attempt.then(function(){if(musicStartPromise===attempt)musicStartPromise=null;},function(){if(musicStartPromise===attempt)musicStartPromise=null;});
+        return attempt;
+    }
+    function showMusicPrompt(){
+        if(!active||musicPlaying)return;
         var AudioContextClass=window.AudioContext||window.webkitAudioContext;
-        if(!AudioContextClass){musicLabel.textContent='AUDIO QO‘LLANMAYDI';return;}
-        if(!audioContext){audioContext=new AudioContextClass();masterGain=audioContext.createGain();masterGain.gain.value=.0001;masterGain.connect(audioContext.destination);}
-        await audioContext.resume();var now=audioContext.currentTime;masterGain.gain.cancelScheduledValues(now);masterGain.gain.setTargetAtTime(.82,now,.18);
-        musicPlaying=true;musicButton.setAttribute('aria-pressed','true');musicButton.setAttribute('aria-label','Jingle Bells musiqasini o‘chirish');musicLabel.textContent='♫ JINGLE BELLS';
-        nextLoopAt=audioContext.currentTime+.12;scheduleMusicLoop(nextLoopAt);window.clearInterval(musicTimer);
-        musicTimer=window.setInterval(function(){if(!musicPlaying||!audioContext||!active)return;while(nextLoopAt<audioContext.currentTime+1.1)scheduleMusicLoop(nextLoopAt);},220);
+        if(!AudioContextClass){musicLabel.textContent='AUDIO YO‘Q';return;}
+        musicLabel.textContent='BIR MARTA BOSING';
+        musicButton.setAttribute('aria-label','Jingle Bells musiqasini boshlash uchun ekranga bir marta bosing');
+        if(hint)hint.textContent='MUSIQA UCHUN EKRANGA BIR MARTA BOSING';
+    }
+    function attemptAutomaticMusic(){
+        startMusic().then(function(started){if(!started)showMusicPrompt();}).catch(function(){showMusicPrompt();});
     }
     function stopMusic(){
         musicPlaying=false;window.clearInterval(musicTimer);musicTimer=null;
@@ -261,6 +304,7 @@ function init(){
     function close(){
         if(!active)return;active=false;stopMusic();if(rafId)window.cancelAnimationFrame(rafId);
         window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',onVisibilityChange);window.removeEventListener('keydown',onKeydown);
+        if(seasonTimer)window.clearInterval(seasonTimer);
         document.body.style.overflow=oldOverflow;overlay.classList.add('is-closing');window.setTimeout(function(){overlay.remove();},650);
         if(audioContext&&audioContext.state!=='closed')window.setTimeout(function(){audioContext.close().catch(function(){});},180);
         if(oldFocus&&typeof oldFocus.focus==='function')oldFocus.focus();
@@ -272,14 +316,22 @@ function init(){
         else if(!event.shiftKey&&document.activeElement===lastButton){event.preventDefault();first.focus();}
     }
     canvas.addEventListener('pointerdown',restart);
+    overlay.addEventListener('pointerdown',function(event){
+        var target=event.target;
+        if(musicPlaying||(target&&target.closest&&target.closest('[data-uny-dismiss],[data-uny-music],a')))return;
+        startMusic().then(function(started){if(!started)showMusicPrompt();}).catch(function(){showMusicPrompt();});
+    });
     musicButton.addEventListener('click',async function(){
         if(musicPlaying){stopMusic();return;}musicButton.disabled=true;
-        try{await startMusic();}catch(error){console.warn('ULmovi New Year audio could not start:',error);musicLabel.textContent='QAYTA URINING';}
+        try{var started=await startMusic();if(!started)showMusicPrompt();}
+        catch(error){console.warn('ULmovi New Year audio could not start:',error);showMusicPrompt();}
         finally{musicButton.disabled=false;}
     });
     dismissButton.addEventListener('click',close);window.addEventListener('resize',resize);
     document.addEventListener('visibilitychange',onVisibilityChange);window.addEventListener('keydown',onKeydown);
     resize();if(!reduceMotion)rafId=window.requestAnimationFrame(animate);
+    seasonTimer=window.setInterval(function(){if(active&&!isNewYearSeason(new Date()))close();},60000);
+    window.setTimeout(attemptAutomaticMusic,0);
     window.setTimeout(function(){if(active)musicButton.focus({preventScroll:true});},100);
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
