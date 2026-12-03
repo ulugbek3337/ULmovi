@@ -78,10 +78,14 @@
             music.stop();
             stopSky();
             window.removeEventListener('keydown', onKeydown);
+            document.removeEventListener('visibilitychange', onVisibilityChange);
             document.body.style.overflow = oldOverflow;
             overlay.classList.add('is-closing');
             window.setTimeout(function () { overlay.remove(); }, 700);
             if (oldFocus && typeof oldFocus.focus === 'function') oldFocus.focus();
+        }
+        function onVisibilityChange() {
+            if (document.hidden) music.stop();
         }
         function onKeydown(event) {
             if (event.key === 'Escape') {
@@ -103,6 +107,7 @@
         dismissButtons.forEach(function (button) { button.addEventListener('click', close); });
         musicButton.addEventListener('click', function () { music.toggle(); });
         window.addEventListener('keydown', onKeydown);
+        document.addEventListener('visibilitychange', onVisibilityChange);
         window.setTimeout(function () {
             if (overlay.isConnected) musicButton.focus({ preventScroll:true });
         }, 100);
@@ -125,7 +130,7 @@
                     var colorIndex = Math.floor(hash(row + 41, col + 7) * palette.length);
                     var symbolIndex = Math.floor(hash(row + 4, col + 71) * 4);
                     bulbs.set(row + ':' + col, {
-                        symbol: ['o','*','+','·'][symbolIndex],
+                        symbol: ['o','*','+','.'][symbolIndex],
                         color: palette[colorIndex],
                         delay: Math.floor(hash(row + 23, col + 3) * 1700)
                     });
