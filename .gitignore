@@ -15,3 +15,9 @@ backend/ulmovi.db
 *.sqlite
 *.sqlite3
 public/phpcheck.php
+
+# Composer dependencies
+/vendor/
+
+# Local backup files
+*.bak-*

@@ -13,8 +13,8 @@ require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'backend' . DIRECTORY_SEPA
 try {
     $pdo = database();
     $version = (int)$pdo->query('PRAGMA user_version')->fetchColumn();
-    if ($version !== 8) {
-        throw new RuntimeException('Expected schema version 8, got ' . $version);
+    if ($version !== 9) {
+        throw new RuntimeException('Expected schema version 9, got ' . $version);
     }
     $table = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'registration_attempts'")->fetchColumn();
     if ($table !== 'registration_attempts') {
@@ -52,12 +52,12 @@ try {
     $pdo->exec('PRAGMA user_version = 7');
     migrate_database($pdo);
     $upgradedVersion = (int)$pdo->query('PRAGMA user_version')->fetchColumn();
-    if ($upgradedVersion !== 8) {
-        throw new RuntimeException('Existing v7 database did not upgrade to v8.');
+    if ($upgradedVersion !== 9) {
+        throw new RuntimeException('Existing v7 database did not upgrade to v9.');
     }
     $watchTable = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'watch_progress'")->fetchColumn();
     if ($watchTable !== 'watch_progress') {
-        throw new RuntimeException('v7 to v8 migration did not add watch progress.');
+        throw new RuntimeException('v7 to v9 migration did not add watch progress.');
     }
 
     // Simulate a PR #3 v6 database: watch history exists, while security v7
@@ -73,12 +73,12 @@ try {
     $pdo->exec('PRAGMA user_version = 6');
     migrate_database($pdo);
     $upgradedVersion = (int)$pdo->query('PRAGMA user_version')->fetchColumn();
-    if ($upgradedVersion !== 8) {
-        throw new RuntimeException('Existing v6 database did not upgrade to v8.');
+    if ($upgradedVersion !== 9) {
+        throw new RuntimeException('Existing v6 database did not upgrade to v9.');
     }
     $savedPosition = $pdo->query('SELECT position_seconds FROM watch_progress WHERE user_id = ' . $userId . ' AND movie_id = ' . $movieId)->fetchColumn();
     if ((float)$savedPosition !== 123.5) {
-        throw new RuntimeException('Existing watch history was not preserved during v6 to v8 migration.');
+        throw new RuntimeException('Existing watch history was not preserved during v6 to v9 migration.');
     }
     foreach (['video_processing_jobs', 'registration_attempts', 'watch_progress'] as $tableName) {
         $exists = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = " . $pdo->quote($tableName))->fetchColumn();
@@ -87,14 +87,14 @@ try {
         }
     }
 
-    // A v8 database remains stable on repeated migration.
+    // A v9 database remains stable on repeated migration.
     migrate_database($pdo);
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() !== 8) {
-        throw new RuntimeException('Repeated migration changed the v8 schema version.');
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() !== 9) {
+        throw new RuntimeException('Repeated migration changed the v9 schema version.');
     }
 
     // A database created by a newer application must be rejected.
-    $pdo->exec('PRAGMA user_version = 9');
+    $pdo->exec('PRAGMA user_version = 10');
     try {
         migrate_database($pdo);
         throw new RuntimeException('A newer database schema version was unexpectedly accepted.');
