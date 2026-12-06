@@ -1403,6 +1403,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         videoInput.required = !movie;
         videoInput.closest('.form-group').hidden = Boolean(movie);
         posterInput.closest('.form-group').hidden = Boolean(movie);
+    if (window.ULmoviGoogleDrive) {
+        window.ULmoviGoogleDrive.clearSelection();
+    }
+    const movieDriveGroup = document.getElementById('movieDriveGroup');
+    if (movie && movieDriveGroup) movieDriveGroup.hidden = true;
         modal.classList.add('active');
     }
 
