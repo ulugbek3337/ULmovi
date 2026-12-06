@@ -16,6 +16,13 @@ try {
     if ($version !== 9) {
         throw new RuntimeException('Expected schema version 9, got ' . $version);
     }
+    $movieFileColumns = array_column($pdo->query('PRAGMA table_info(movie_files)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    foreach (['source_type', 'drive_file_id'] as $column) {
+        if (!in_array($column, $movieFileColumns, true)) {
+            throw new RuntimeException('Google Drive movie_files column was not created: ' . $column);
+        }
+    }
+
     $table = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'registration_attempts'")->fetchColumn();
     if ($table !== 'registration_attempts') {
         throw new RuntimeException('Registration rate-limit table was not created.');
