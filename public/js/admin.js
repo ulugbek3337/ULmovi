@@ -24,44 +24,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     const recentUsersList = document.getElementById('recentUsersList');
     const refreshDashboardButton = document.getElementById('refreshDashboardBtn');
 
+    const activityPeriodSelect = document.getElementById('activityPeriodSelect');
+    const activityMetricSelect = document.getElementById('activityMetricSelect');
+    const activityExportButton = document.getElementById('activityExportBtn');
+
+    let selectedPeriodDays = 30;
+    let selectedMetricKey = 'users';
+    let latestStatsData = null;
+
     function renderTopMovies(movies) {
         const ranked = [...movies]
             .sort((a, b) => Number(b.views_count || 0) - Number(a.views_count || 0))
-            .slice(0, 5);
-        if (!ranked.length) {
-            const empty = document.createElement('p');
-            empty.className = 'insight-empty';
-            empty.textContent = 'Hozircha kino ma’lumoti mavjud emas.';
-            topMoviesList.replaceChildren(empty);
-            return;
-        }
+            .slice(0, 8);
 
-        const maxViews = Math.max(1, ...ranked.map((movie) => Number(movie.views_count || 0)));
-        const items = ranked.map((movie, index) => {
-            const item = document.createElement('div');
-            item.className = 'insight-item';
-            const details = document.createElement('div');
-            details.className = 'insight-item-details';
-            const name = document.createElement('strong');
-            name.textContent = movie.title || 'Nomsiz kino';
-            const meta = document.createElement('span');
-            meta.textContent = `${Number(movie.views_count || 0).toLocaleString('uz-UZ')} ta ko‘rish`;
-            details.append(name, meta);
-            const track = document.createElement('div');
-            track.className = 'insight-bar-track';
-            track.setAttribute('role', 'img');
-            track.setAttribute('aria-label', `${name.textContent}: ${meta.textContent}`);
-            const bar = document.createElement('span');
-            bar.className = 'insight-bar';
-            bar.style.width = `${Math.max(0, Number(movie.views_count || 0)) / maxViews * 100}%`;
-            track.append(bar);
-            const rank = document.createElement('span');
-            rank.className = 'insight-rank';
-            rank.textContent = String(index + 1).padStart(2, '0');
-            item.append(rank, details, track);
-            return item;
-        });
-        topMoviesList.replaceChildren(...items);
+        renderCartesianBarChart('topMoviesList', ranked.map((movie) => ({
+            label: movie.title || 'Nomsiz kino',
+            value: Number(movie.views_count || 0),
+            color: '#38a9e8',
+        })), 'Hozircha kino ma’lumoti mavjud emas.');
     }
 
     function renderRecentUsers(users) {
@@ -205,69 +185,528 @@ document.addEventListener('DOMContentLoaded', async () => {
         table.replaceChildren(row);
     }
 
-    function renderMetricChart(containerId, metrics) {
+    function svgNode(tag, attributes = {}, text = null) {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        Object.entries(attributes).forEach(([key, value]) => {
+            node.setAttribute(key, String(value));
+        });
+        if (text !== null) node.textContent = String(text);
+        return node;
+    }
+
+    function renderTimeSeriesChart(activity, metricKey) {
+        const container = document.getElementById('activityTimeSeriesChart');
+        const legend = document.getElementById('activityChartLegend');
+        if (!container || !legend) return;
+
+        const dates = Array.isArray(activity?.dates) ? activity.dates : [];
+        const rawSeries = activity?.series || {};
+
+        const definitions = {
+            users: ['Yangi foydalanuvchilar', '#38a9e8'],
+            movies: ['Yangi kinolar', '#f05262'],
+            comments: ['Izohlar', '#f5b942'],
+            likes: ['Yoqtirishlar', '#a78bfa'],
+            downloads: ['Yuklab olishlar', '#35c99a'],
+            ratings: ['Reytinglar', '#fb923c'],
+            activity: ['Admin va tizim hodisalari', '#e879f9'],
+        };
+
+        const definition = definitions[metricKey];
+        const values = Array.isArray(rawSeries[metricKey])
+            ? rawSeries[metricKey].map((value) => Math.max(0, Number(value) || 0))
+            : [];
+
+        container.replaceChildren();
+        legend.replaceChildren();
+
+        if (!definition || !dates.length || values.length !== dates.length) {
+            const empty = document.createElement('p');
+            empty.className = 'insight-empty';
+            empty.textContent = 'Bu ko‘rsatkich bo‘yicha tarixiy ma’lumot mavjud emas.';
+            container.append(empty);
+            return;
+        }
+
+        const [label, color] = definition;
+
+        const width = 1100;
+        const height = 390;
+        const margin = { top: 25, right: 25, bottom: 65, left: 70 };
+        const plotWidth = width - margin.left - margin.right;
+        const plotHeight = height - margin.top - margin.bottom;
+
+        const maximum = Math.max(1, ...values);
+        const step = Math.max(1, Math.ceil(maximum / 5));
+        const yMaximum = step * 5;
+
+        const x = (index) => margin.left + (
+            dates.length <= 1
+                ? plotWidth / 2
+                : (index / (dates.length - 1)) * plotWidth
+        );
+
+        const y = (value) => margin.top + plotHeight - (value / yMaximum) * plotHeight;
+
+        const svg = svgNode('svg', {
+            viewBox: `0 0 ${width} ${height}`,
+            role: 'img',
+            'aria-label': `${label}: X o‘qi sana, Y o‘qi son`,
+            preserveAspectRatio: 'xMidYMid meet',
+        });
+
+        // Y o'qi va gorizontal grid
+        for (let tick = 0; tick <= 5; tick += 1) {
+            const value = tick * step;
+            const py = y(value);
+
+            svg.append(svgNode('line', {
+                x1: margin.left,
+                y1: py,
+                x2: width - margin.right,
+                y2: py,
+                class: 'market-grid-line',
+            }));
+
+            svg.append(svgNode('text', {
+                x: margin.left - 12,
+                y: py + 4,
+                'text-anchor': 'end',
+                class: 'market-axis-text',
+            }, value));
+        }
+
+        // X o'qi va vertikal grid
+        const tickCount = Math.min(7, dates.length);
+        const ticks = [...new Set(
+            Array.from({ length: tickCount }, (_, index) =>
+                Math.round(index * (dates.length - 1) / Math.max(1, tickCount - 1))
+            )
+        )];
+
+        ticks.forEach((index) => {
+            const px = x(index);
+
+            svg.append(svgNode('line', {
+                x1: px,
+                y1: margin.top,
+                x2: px,
+                y2: margin.top + plotHeight,
+                class: 'market-grid-line market-grid-vertical',
+            }));
+
+            svg.append(svgNode('text', {
+                x: px,
+                y: height - 35,
+                'text-anchor': 'middle',
+                class: 'market-axis-text',
+            }, dates[index].slice(5).replace('-', '.')));
+        });
+
+        // O'qlar
+        svg.append(svgNode('line', {
+            x1: margin.left,
+            y1: margin.top + plotHeight,
+            x2: width - margin.right,
+            y2: margin.top + plotHeight,
+            class: 'market-axis-line',
+        }));
+
+        svg.append(svgNode('line', {
+            x1: margin.left,
+            y1: margin.top,
+            x2: margin.left,
+            y2: margin.top + plotHeight,
+            class: 'market-axis-line',
+        }));
+
+        svg.append(svgNode('text', {
+            x: margin.left + plotWidth / 2,
+            y: height - 7,
+            'text-anchor': 'middle',
+            class: 'market-axis-title',
+        }, 'X — Sana'));
+
+        svg.append(svgNode('text', {
+            transform: `translate(17 ${margin.top + plotHeight / 2}) rotate(-90)`,
+            'text-anchor': 'middle',
+            class: 'market-axis-title',
+        }, 'Y — Soni'));
+
+        // Grafik chizig'i va nuqtalar
+        const pointString = values.map(
+            (value, index) => `${x(index)},${y(value)}`
+        ).join(' ');
+
+        const areaPoints = [
+            `${x(0)},${margin.top + plotHeight}`,
+            ...values.map((value, index) => `${x(index)},${y(value)}`),
+            `${x(values.length - 1)},${margin.top + plotHeight}`,
+        ].join(' ');
+
+        svg.append(svgNode('polygon', {
+            points: areaPoints,
+            fill: color,
+            opacity: '.09',
+        }));
+
+        svg.append(svgNode('polyline', {
+            points: pointString,
+            fill: 'none',
+            stroke: color,
+            'stroke-width': 2.8,
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+        }));
+
+        values.forEach((value, index) => {
+            const point = svgNode('circle', {
+                cx: x(index),
+                cy: y(value),
+                r: 3.5,
+                fill: color,
+                stroke: '#111820',
+                'stroke-width': 1.5,
+                class: 'market-series-point',
+            });
+
+            point.append(svgNode('title', {}, `${dates[index]} · ${label}: ${value}`));
+            svg.append(point);
+        });
+
+        container.append(svg);
+
+        const legendItem = document.createElement('span');
+        legendItem.className = 'market-legend-item';
+
+        const dot = document.createElement('i');
+        dot.style.backgroundColor = color;
+
+        const legendText = document.createElement('span');
+        legendText.textContent = label;
+
+        legendItem.append(dot, legendText);
+        legend.append(legendItem);
+    }
+
+    function renderActivityPeriodComparison(data, metricKey) {
+        const element = document.getElementById('activityPeriodComparison');
+        const label = document.getElementById('activityPeriodLabel');
+
+        if (!element || !data || !data.daily_activity) return;
+
+        const dates = data.daily_activity.dates || [];
+        const values = data.daily_activity.series?.[metricKey] || [];
+        const currentTotal = values.reduce(
+            (sum, value) => sum + Math.max(0, Number(value) || 0), 0
+        );
+
+        const previousTotal = Math.max(
+            0, Number(data.previous_totals?.[metricKey]) || 0
+        );
+
+        const difference = currentTotal - previousTotal;
+
+        let changeText;
+        let trend = 'neutral';
+
+        if (previousTotal === 0 && currentTotal > 0) {
+            changeText = 'Yangi faollik';
+            trend = 'positive';
+        } else if (previousTotal === 0) {
+            changeText = '0%';
+        } else {
+            const percent = (difference / previousTotal) * 100;
+            const sign = percent > 0 ? '+' : '';
+            changeText = `${sign}${percent.toFixed(1)}%`;
+
+            trend = difference > 0
+                ? 'positive'
+                : difference < 0
+                    ? 'negative'
+                    : 'neutral';
+        }
+
+        const metricLabel = activityMetricSelect.selectedOptions[0]?.textContent || metricKey;
+        const currentPeriod = data.current_period || {};
+        const previousPeriod = data.previous_period || {};
+
+        element.className = `market-comparison ${trend}`;
+        element.textContent =
+            `${metricLabel}: joriy davr ${currentTotal.toLocaleString('uz-UZ')} ta ` +
+            `(${currentPeriod.start || ''} — ${currentPeriod.end || ''}) · ` +
+            `oldingi davr ${previousTotal.toLocaleString('uz-UZ')} ta ` +
+            `(${previousPeriod.start || ''} — ${previousPeriod.end || ''}) · ` +
+            `o‘zgarish ${changeText}`;
+
+        if (label) {
+            label.textContent =
+                `${data.period_days || dates.length} kun · ${currentPeriod.start || ''} — ${currentPeriod.end || ''}`;
+        }
+    }
+
+    function exportActivityCsv() {
+        if (!latestStatsData?.daily_activity) {
+            showMessage('Eksport qilish uchun statistika mavjud emas.');
+            return;
+        }
+
+        const activity = latestStatsData.daily_activity;
+        const dates = activity.dates || [];
+        const values = activity.series?.[selectedMetricKey] || [];
+        const metricLabel = activityMetricSelect.selectedOptions[0]?.textContent || selectedMetricKey;
+
+        if (!dates.length || dates.length !== values.length) {
+            showMessage('Tanlangan ko‘rsatkich uchun eksport ma’lumoti mavjud emas.');
+            return;
+        }
+
+        const escapeCsv = (value) =>
+            `"${String(value ?? '').replace(/"/g, '""')}"`;
+
+        const rows = [
+            ['Sana', 'Ko‘rsatkich', 'Qiymat'],
+            ...dates.map((date, index) => [
+                date,
+                metricLabel,
+                Math.max(0, Number(values[index]) || 0),
+            ]),
+        ];
+
+        const csv = '\uFEFF' + rows.map(
+            (row) => row.map(escapeCsv).join(',')
+        ).join('\r\n');
+
+        const blob = new Blob([csv], {
+            type: 'text/csv;charset=utf-8;',
+        });
+
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+
+        link.href = url;
+        link.download =
+            `ulmovi-${selectedMetricKey}-${selectedPeriodDays}-kun.csv`;
+
+        document.body.append(link);
+        link.click();
+        link.remove();
+
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function renderCartesianBarChart(containerId, items, emptyMessage) {
         const container = document.getElementById(containerId);
         if (!container) return;
+
         container.replaceChildren();
-        const values = metrics.map((item) => Math.max(0, Number(item.value) || 0));
-        const maximum = Math.max(1, ...values);
-        metrics.forEach((item, index) => {
-            const row = document.createElement('div');
-            row.className = 'chart-row';
-            const header = document.createElement('div');
-            header.className = 'chart-row-heading';
-            const label = document.createElement('span');
-            label.textContent = item.label;
-            const value = document.createElement('strong');
-            value.textContent = values[index].toLocaleString('uz-UZ');
-            const track = document.createElement('div');
-            track.className = 'chart-track';
-            track.setAttribute('aria-hidden', 'true');
-            const bar = document.createElement('span');
-            bar.className = 'chart-bar';
-            bar.style.width = `${values[index] === 0 ? 0 : Math.max(3, values[index] / maximum * 100)}%`;
-            track.append(bar);
-            header.append(label, value);
-            row.append(header, track);
-            container.append(row);
+
+        const values = items.map((item) => ({
+            label: String(item.label || ''),
+            value: Math.max(0, Number(item.value) || 0),
+            color: item.color || '#38a9e8',
+        }));
+
+        if (!values.length) {
+            const empty = document.createElement('p');
+            empty.className = 'insight-empty';
+            empty.textContent = emptyMessage || 'Ma’lumot mavjud emas.';
+            container.append(empty);
+            return;
+        }
+
+        const width = 900;
+        const height = 330;
+        const margin = { top: 24, right: 22, bottom: 88, left: 64 };
+        const plotWidth = width - margin.left - margin.right;
+        const plotHeight = height - margin.top - margin.bottom;
+        const maxValue = Math.max(1, ...values.map((item) => item.value));
+        const step = Math.max(1, Math.ceil(maxValue / 5));
+        const yMax = step * 5;
+        const slot = plotWidth / values.length;
+        const barWidth = Math.min(76, slot * 0.56);
+        const y = (value) => margin.top + plotHeight - value / yMax * plotHeight;
+
+        const svg = svgNode('svg', {
+            viewBox: `0 0 ${width} ${height}`,
+            role: 'img',
+            'aria-label': 'Ustunli statistik grafik: gorizontal o‘q kategoriya, vertikal o‘q son',
+            preserveAspectRatio: 'xMidYMid meet',
         });
+
+        for (let tick = 0; tick <= 5; tick += 1) {
+            const value = tick * step;
+            const py = y(value);
+            svg.append(svgNode('line', {
+                x1: margin.left, y1: py,
+                x2: width - margin.right, y2: py,
+                class: 'market-grid-line',
+            }));
+            svg.append(svgNode('text', {
+                x: margin.left - 10, y: py + 4,
+                'text-anchor': 'end',
+                class: 'market-axis-text',
+            }, value));
+        }
+
+        svg.append(svgNode('line', {
+            x1: margin.left, y1: margin.top + plotHeight,
+            x2: width - margin.right, y2: margin.top + plotHeight,
+            class: 'market-axis-line',
+        }));
+        svg.append(svgNode('line', {
+            x1: margin.left, y1: margin.top,
+            x2: margin.left, y2: margin.top + plotHeight,
+            class: 'market-axis-line',
+        }));
+
+        values.forEach((item, index) => {
+            const centerX = margin.left + slot * index + slot / 2;
+            const barHeight = item.value / yMax * plotHeight;
+
+            svg.append(svgNode('rect', {
+                x: centerX - barWidth / 2,
+                y: margin.top + plotHeight - barHeight,
+                width: barWidth,
+                height: barHeight,
+                rx: 5,
+                fill: item.color,
+                class: 'market-bar',
+            }));
+
+            svg.append(svgNode('text', {
+                x: centerX,
+                y: Math.max(margin.top + 12, margin.top + plotHeight - barHeight - 9),
+                'text-anchor': 'middle',
+                class: 'market-value-text',
+            }, item.value.toLocaleString('uz-UZ')));
+
+            const label = item.label.length > 15
+                ? `${item.label.slice(0, 13)}…`
+                : item.label;
+
+            const labelNode = svgNode('text', {
+                x: centerX,
+                y: margin.top + plotHeight + 23,
+                'text-anchor': 'middle',
+                class: 'market-axis-text',
+            }, label);
+
+            labelNode.append(svgNode('title', {}, item.label));
+            svg.append(labelNode);
+        });
+
+        svg.append(svgNode('text', {
+            x: margin.left + plotWidth / 2,
+            y: height - 9,
+            'text-anchor': 'middle',
+            class: 'market-axis-title',
+        }, 'X — Kategoriya'));
+
+        svg.append(svgNode('text', {
+            transform: `translate(17 ${margin.top + plotHeight / 2}) rotate(-90)`,
+            'text-anchor': 'middle',
+            class: 'market-axis-title',
+        }, 'Y — Soni'));
+
+        container.append(svg);
     }
 
     async function loadStats() {
-        const result = await fetchAPI('admin_stats');
-        if (!result.success) throw new Error(result.error || 'Statistikani yuklab bo‘lmadi.');
-        const mapping = {
+        const result = await fetchAPI('admin_stats', 'GET', { period_days: selectedPeriodDays });
+        if (!result.success) {
+            throw new Error(result.error || 'Statistikani yuklab bo‘lmadi.');
+        }
+
+        const data = result.data || {};
+        latestStatsData = data;
+
+        const statCardMappings = {
             total_movies: 'statMoviesCount',
             total_users: 'statUsersCount',
             total_comments: 'statCommentsCount',
             total_likes: 'statLikesCount',
         };
+
         if (currentUser.role === 'super_admin') {
-            mapping.total_admins = 'statAdminsCount';
-            mapping.total_super_admins = 'statSuperAdminsCount';
-            mapping.suspended_users = 'statSuspendedUsersCount';
-            mapping.total_downloads = 'statDownloadsCount';
-            mapping.total_views = 'statViewsCount';
-            mapping.total_ratings = 'statRatingsCount';
-            mapping.average_rating = 'statAverageRating';
+            Object.assign(statCardMappings, {
+                total_admins: 'statAdminsCount',
+                total_super_admins: 'statSuperAdminsCount',
+                suspended_users: 'statSuspendedUsersCount',
+                total_downloads: 'statDownloadsCount',
+                total_views: 'statViewsCount',
+                total_ratings: 'statRatingsCount',
+                average_rating: 'statAverageRating',
+            });
         }
-        Object.entries(mapping).forEach(([key, id]) => {
-            document.getElementById(id).textContent = result.data[key] ?? 0;
+
+        Object.entries(statCardMappings).forEach(([key, id]) => {
+            const element = document.getElementById(id);
+            if (!element) return;
+
+            const value = Number(data[key] ?? 0);
+            element.textContent = key === 'average_rating'
+                ? value.toFixed(1)
+                : value.toLocaleString('uz-UZ');
         });
-        renderMetricChart('catalogChart', [
-            { label: 'Kinolar', value: result.data.total_movies },
-            { label: 'Foydalanuvchilar', value: result.data.total_users },
-        ]);
-        renderMetricChart('engagementChart', [
-            { label: 'Izohlar', value: result.data.total_comments },
-            { label: 'Yoqtirishlar', value: result.data.total_likes },
-        ]);
+
+        renderTimeSeriesChart(data.daily_activity, selectedMetricKey);
+        renderActivityPeriodComparison(data, selectedMetricKey);
+
         if (currentUser.role === 'super_admin') {
-            renderMetricChart('reachChart', [
-                { label: 'Ko‘rishlar', value: result.data.total_views },
-                { label: 'Yuklab olishlar', value: result.data.total_downloads },
-                { label: 'Reytinglar', value: result.data.total_ratings },
-            ]);
+            const roles = {
+                user: 'Foydalanuvchi',
+                admin: 'Admin',
+                super_admin: 'Super Admin',
+            };
+
+            const statuses = {
+                active: 'Faol',
+                suspended: 'To‘xtatilgan',
+            };
+
+            renderCartesianBarChart(
+                'rolesBreakdownChart',
+                (data.role_breakdown || []).map((item) => ({
+                    label: roles[item.role] || item.role,
+                    value: item.total,
+                })),
+                'Hisoblar mavjud emas.'
+            );
+
+            renderCartesianBarChart(
+                'accountStatusChart',
+                (data.status_breakdown || []).map((item) => ({
+                    label: statuses[item.status] || item.status,
+                    value: item.total,
+                })),
+                'Holat ma’lumoti mavjud emas.'
+            );
+
+            const ratingMap = new Map(
+                (data.rating_distribution || []).map((item) => [
+                    Number(item.score), Number(item.total),
+                ])
+            );
+
+            renderCartesianBarChart(
+                'ratingDistributionChart',
+                [1, 2, 3, 4, 5].map((score) => ({
+                    label: `${score} ball`,
+                    value: ratingMap.get(score) || 0,
+                    color: '#e9b949',
+                })),
+                'Reytinglar mavjud emas.'
+            );
+
+            renderCartesianBarChart(
+                'reachTotalsChart',
+                [
+                    { label: 'Umumiy ko‘rishlar', value: data.total_views, color: '#38a9e8' },
+                    { label: 'Yuklab olishlar', value: data.total_downloads, color: '#35c99a' },
+                ],
+                'Umumiy ko‘rsatkichlar mavjud emas.'
+            );
         }
     }
 
@@ -375,7 +814,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
         usersTable.replaceChildren(...rows);
         updateUserTableView();
-        renderRecentUsers(result.data);
+        renderRecentUsers(users);
     }
 
     async function loadRoleUsers() {
@@ -684,23 +1123,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     function addSocialLinkRow(item = {}) {
         const editor = document.getElementById('socialLinksEditor');
         if (!editor || editor.children.length >= 12) {
-            showMessage('Ko‘pi bilan 12 ta ijtimoiy tarmoq havolasi qo‘shish mumkin.');
+            showMessage('Ko‘pi bilan 12 ta ijtimoiy havola qo‘shish mumkin.');
             return;
         }
+
         const row = document.createElement('div');
         row.className = 'social-link-row';
+
         const name = document.createElement('input');
         name.type = 'text';
         name.maxLength = 30;
-        name.placeholder = 'Tarmoq nomi (masalan, Instagram)';
+        name.placeholder = 'Tarmoq nomi (masalan, Telegram)';
         name.setAttribute('aria-label', 'Ijtimoiy tarmoq nomi');
         name.value = typeof item.name === 'string' ? item.name : '';
+
         const url = document.createElement('input');
         url.type = 'url';
         url.maxLength = 500;
         url.placeholder = 'https://...';
         url.setAttribute('aria-label', 'Ijtimoiy tarmoq havolasi');
         url.value = typeof item.url === 'string' ? item.url : '';
+
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'table-action danger-action';
@@ -709,18 +1152,22 @@ document.addEventListener('DOMContentLoaded', async () => {
             row.remove();
             document.getElementById('socialLinksJson').value = JSON.stringify(collectSocialLinks());
         });
+
         [name, url].forEach((input) => input.addEventListener('input', () => {
             document.getElementById('socialLinksJson').value = JSON.stringify(collectSocialLinks());
         }));
+
         row.append(name, url, remove);
         editor.append(row);
     }
 
     function collectSocialLinks() {
-        return Array.from(document.querySelectorAll('#socialLinksEditor .social-link-row')).map((row) => {
-            const inputs = row.querySelectorAll('input');
-            return { name: inputs[0].value.trim(), url: inputs[1].value.trim() };
-        }).filter((item) => item.name || item.url);
+        return Array.from(document.querySelectorAll('#socialLinksEditor .social-link-row'))
+            .map((row) => {
+                const inputs = row.querySelectorAll('input');
+                return { name: inputs[0].value.trim(), url: inputs[1].value.trim() };
+            })
+            .filter((item) => item.name || item.url);
     }
 
     async function loadActivityLogs() {
@@ -939,6 +1386,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     function openMovieForm(movie = null) {
         editingMovieId = movie ? Number(movie.id) : null;
         movieForm.reset();
+        window.ULmoviGoogleDrive?.clearSelection();
         document.getElementById('movieYear').value = String(movie?.year || new Date().getFullYear());
         document.getElementById('movieTitle').value = movie?.title || '';
         document.getElementById('movieGenre').value = movie?.genre || 'action';
@@ -978,6 +1426,37 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         });
     });
+    activityPeriodSelect.addEventListener('change', async () => {
+        const requestedDays = Number(activityPeriodSelect.value);
+
+        if (![7, 30, 90, 365].includes(requestedDays)) {
+            activityPeriodSelect.value = String(selectedPeriodDays);
+            return;
+        }
+
+        selectedPeriodDays = requestedDays;
+        activityPeriodSelect.disabled = true;
+
+        try {
+            await loadStats();
+        } catch (error) {
+            showMessage(error.message || 'Statistikani yangilab bo‘lmadi.');
+        } finally {
+            activityPeriodSelect.disabled = false;
+        }
+    });
+
+    activityMetricSelect.addEventListener('change', () => {
+        selectedMetricKey = activityMetricSelect.value;
+
+        if (latestStatsData) {
+            renderTimeSeriesChart(latestStatsData.daily_activity, selectedMetricKey);
+            renderActivityPeriodComparison(latestStatsData, selectedMetricKey);
+        }
+    });
+
+    activityExportButton.addEventListener('click', exportActivityCsv);
+
     refreshDashboardButton.addEventListener('click', async () => {
         refreshDashboardButton.disabled = true;
         refreshDashboardButton.textContent = 'Yangilanmoqda...';
@@ -991,6 +1470,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             refreshDashboardButton.textContent = 'Yangilash';
         }
     });
+
     document.getElementById('openMovieModalBtn').addEventListener('click', () => openMovieForm());
     document.getElementById('closeModalBtn').addEventListener('click', () => modal.classList.remove('active'));
     modal.addEventListener('click', (event) => { if (event.target === modal) modal.classList.remove('active'); });
@@ -1040,15 +1520,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (editingMovieId) {
                 formData.append('id', String(editingMovieId));
                 result = await fetchAPI('admin_update_movie', 'POST', formData);
-            } else if (window.ULmoviGoogleDrive?.selectedFile?.id) {
+            } else if (window.ULmoviGoogleDrive?.selectedFile) {
                 const driveFile = window.ULmoviGoogleDrive.selectedFile;
-                formData.set('drive_file_id', driveFile.id);
+                formData.append('drive_file_id', driveFile.id);
 
-                if (posterInput.files[0]) {
-                    formData.set('poster', posterInput.files[0]);
-                }
+                const poster = posterInput.files[0];
+                if (poster) formData.append('poster', poster);
 
                 progress.hidden = true;
+                uploadStatus.textContent = 'Google Drive videosi tekshirilmoqda...';
                 result = await fetchAPI('admin_add_drive_movie', 'POST', formData);
             } else {
                 const video = videoInput.files[0];
@@ -1076,9 +1556,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             if (!result.success) throw new Error(result.error || 'Kino saqlanmadi.');
             modal.classList.remove('active');
-            if (window.ULmoviGoogleDrive) {
-                window.ULmoviGoogleDrive.clearSelection();
-            }
+            window.ULmoviGoogleDrive?.clearSelection();
             progress.value = 0;
             progress.hidden = true;
             await refreshDashboard();
@@ -1129,14 +1607,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     });
 
-    document.getElementById('addSocialLinkBtn').addEventListener('click', () => addSocialLinkRow());
+    document.getElementById('addSocialLinkBtn').addEventListener('click', () => {
+        addSocialLinkRow();
+        document.getElementById('socialLinksJson').value = JSON.stringify(collectSocialLinks());
+    });
 
     document.getElementById('settingsForm').addEventListener('submit', async (event) => {
         event.preventDefault();
+        document.getElementById('socialLinksJson').value = JSON.stringify(collectSocialLinks());
         const message = document.getElementById('settingsMessage');
         if (!window.confirm('Global sozlamalarni yangilashni tasdiqlaysizmi? Ayrim o‘zgarishlar foydalanuvchilarga darhol ta’sir qiladi.')) return;
         const values = Object.fromEntries(new FormData(event.currentTarget));
-        values.social_links_json = JSON.stringify(collectSocialLinks());
         try {
             const result = await fetchAPI('admin_save_settings', 'POST', values);
             if (!result.success) throw new Error(result.error || 'Sozlamalar saqlanmadi.');
@@ -1152,6 +1633,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         currentUser = await requireAdmin();
         if (!currentUser) return;
         const isSuperAdmin = currentUser.role === 'super_admin';
+
+        if (isSuperAdmin) {
+            const extraMetrics = [
+                ['downloads', 'Yuklab olishlar'],
+                ['ratings', 'Reytinglar'],
+                ['activity', 'Admin va tizim hodisalari'],
+            ];
+
+            extraMetrics.forEach(([value, label]) => {
+                const option = document.createElement('option');
+                option.value = value;
+                option.textContent = label;
+                activityMetricSelect.append(option);
+            });
+        }
+
+        selectedPeriodDays = Number(activityPeriodSelect.value) || 30;
+        selectedMetricKey = activityMetricSelect.value || 'users';
+
         document.querySelectorAll('.super-admin-only').forEach((element) => {
             element.hidden = !isSuperAdmin;
         });

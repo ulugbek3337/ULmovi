@@ -3,8 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
     <title>ULmovi — Boshqaruv</title>
     <link rel="stylesheet" href="css/style.css">
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 </head>
 <body>
     <div class="admin-layout">
@@ -19,6 +24,7 @@
                     <li class="super-admin-only" hidden><a href="#adminsTab" class="tab-link" data-target="adminsTab">Administratorlar</a></li>
                     <li><a href="#commentsTab" class="tab-link" data-target="commentsTab">Izohlar</a></li>
                     <li><a href="#adsTab" class="tab-link" data-target="adsTab">Reklamalar</a></li>
+                    <li class="super-admin-only" hidden><a href="#googleDriveTab" class="tab-link" data-target="googleDriveTab">Google Drive</a></li>
                     <li class="super-admin-only" hidden><a href="#settingsTab" class="tab-link" data-target="settingsTab">Tizim sozlamalari</a></li>
                     <li class="super-admin-only" hidden><a href="#logsTab" class="tab-link" data-target="logsTab">Faollik jurnali</a></li>
                     <li><a href="index.html">Saytga qaytish</a></li>
@@ -55,31 +61,106 @@
                     <div class="stat-card super-admin-only" hidden><h2>Reytinglar</h2><div class="value" id="statRatingsCount">0</div></div>
                     <div class="stat-card super-admin-only" hidden><h2>O‘rtacha baho</h2><div class="value" id="statAverageRating">0</div></div>
                 </div>
-                <div class="admin-charts-grid">
-                    <section class="admin-panel chart-panel" aria-labelledby="catalogChartTitle">
-                        <div class="chart-heading"><div><p class="eyebrow">Platforma tarkibi</p><h2 id="catalogChartTitle">Katalog va foydalanuvchilar</h2></div><span class="chart-caption">Jami</span></div>
-                        <div id="catalogChart" class="chart-bars" aria-label="Kino va foydalanuvchilar statistikasi"></div>
+
+                <section class="admin-panel market-panel">
+                    <div class="market-panel-toolbar">
+                        <div class="market-heading">
+                            <p class="eyebrow">Real statistik dinamika</p>
+                            <h2>Platforma faolligi</h2>
+                            <p id="activityPeriodLabel" class="dashboard-subtitle">So‘nggi 30 kun</p>
+                        </div>
+
+                        <div class="market-controls">
+                            <label>
+                                Davr
+                                <select id="activityPeriodSelect">
+                                    <option value="7">7 kun</option>
+                                    <option value="30" selected>30 kun</option>
+                                    <option value="90">90 kun</option>
+                                    <option value="365">1 yil</option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Ko‘rsatkich
+                                <select id="activityMetricSelect">
+                                    <option value="users">Yangi foydalanuvchilar</option>
+                                    <option value="movies">Yangi kinolar</option>
+                                    <option value="comments">Izohlar</option>
+                                    <option value="likes">Yoqtirishlar</option>
+                                </select>
+                            </label>
+
+                            <button id="activityExportBtn" class="secondary-btn" type="button">
+                                CSV eksport
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="activityPeriodComparison" class="market-comparison" role="status" aria-live="polite">
+                        Taqqoslash ma’lumotlari yuklanmoqda...
+                    </div>
+
+                    <div id="activityTimeSeriesChart" class="market-chart" aria-label="Kunlik statistik chiziqli grafik"></div>
+                    <div id="activityChartLegend" class="market-chart-legend"></div>
+                </section>
+
+                <div class="dashboard-chart-grid">
+                    <section class="admin-panel dashboard-chart-card dashboard-movies-panel">
+                        <div class="chart-heading">
+                            <div><p class="eyebrow">Tomoshabinlar</p><h2>Kinolar bo‘yicha jami ko‘rishlar</h2></div>
+                            <span class="chart-caption">X: Kino · Y: Ko‘rishlar</span>
+                        </div>
+                        <div id="topMoviesList" class="market-chart"></div>
                     </section>
-                    <section class="admin-panel chart-panel" aria-labelledby="engagementChartTitle">
-                        <div class="chart-heading"><div><p class="eyebrow">Hamjamiyat</p><h2 id="engagementChartTitle">Foydalanuvchi faolligi</h2></div><span class="chart-caption">Jami</span></div>
-                        <div id="engagementChart" class="chart-bars" aria-label="Izoh va yoqtirishlar statistikasi"></div>
+
+                    <section class="admin-panel dashboard-chart-card super-admin-only" hidden>
+                        <div class="chart-heading">
+                            <div><p class="eyebrow">Hisoblar</p><h2>Foydalanuvchi rollari</h2></div>
+                            <span class="chart-caption">X: Rol · Y: Soni</span>
+                        </div>
+                        <div id="rolesBreakdownChart" class="market-chart"></div>
                     </section>
-                    <section class="admin-panel chart-panel super-admin-only" hidden aria-labelledby="reachChartTitle">
-                        <div class="chart-heading"><div><p class="eyebrow">Platforma ko‘rsatkichlari</p><h2 id="reachChartTitle">Ko‘rish va yuklab olishlar</h2></div><span class="chart-caption">Jami</span></div>
-                        <div id="reachChart" class="chart-bars" aria-label="Ko‘rishlar, yuklab olishlar va reytinglar statistikasi"></div>
+
+                    <section class="admin-panel dashboard-chart-card super-admin-only" hidden>
+                        <div class="chart-heading">
+                            <div><p class="eyebrow">Xavfsizlik</p><h2>Hisoblar holati</h2></div>
+                            <span class="chart-caption">X: Holat · Y: Soni</span>
+                        </div>
+                        <div id="accountStatusChart" class="market-chart"></div>
+                    </section>
+
+                    <section class="admin-panel dashboard-chart-card super-admin-only" hidden>
+                        <div class="chart-heading">
+                            <div><p class="eyebrow">Baholash</p><h2>Reytinglar taqsimoti</h2></div>
+                            <span class="chart-caption">X: Ball · Y: Baho soni</span>
+                        </div>
+                        <div id="ratingDistributionChart" class="market-chart"></div>
+                    </section>
+
+                    <section class="admin-panel dashboard-chart-card super-admin-only" hidden>
+                        <div class="chart-heading">
+                            <div><p class="eyebrow">Umumiy natijalar</p><h2>Jami ko‘rsatkichlar</h2></div>
+                            <span class="chart-caption">X: Turi · Y: Soni</span>
+                        </div>
+                        <div id="reachTotalsChart" class="market-chart"></div>
                     </section>
                 </div>
-                <div class="admin-insights-grid">
-                    <section class="admin-panel insight-panel" aria-labelledby="topMoviesHeading">
-                        <div class="insight-heading"><div><p class="eyebrow">Tomoshabinlar</p><h2 id="topMoviesHeading">Eng ko‘p ko‘rilgan kinolar</h2></div><span class="insight-caption">Ko‘rishlar soni</span></div>
-                        <div id="topMoviesList" class="insight-list" aria-live="polite"><p class="insight-empty">Ma’lumot yuklanmoqda...</p></div>
-                    </section>
+                <div class="admin-insights-grid admin-recent-users-grid">
                     <section class="admin-panel insight-panel" aria-labelledby="recentUsersHeading">
-                        <div class="insight-heading"><div><p class="eyebrow">Yangi hisoblar</p><h2 id="recentUsersHeading">So‘nggi foydalanuvchilar</h2></div><span class="insight-caption">Oxirgi 5 ta</span></div>
-                        <div id="recentUsersList" class="insight-list" aria-live="polite"><p class="insight-empty">Ma’lumot yuklanmoqda...</p></div>
+                        <div class="insight-heading">
+                            <div>
+                                <p class="eyebrow">Yangi hisoblar</p>
+                                <h2 id="recentUsersHeading">So‘nggi foydalanuvchilar</h2>
+                            </div>
+                            <span class="insight-caption">Oxirgi 5 ta</span>
+                        </div>
+                        <div id="recentUsersList" class="insight-list" aria-live="polite">
+                            <p class="insight-empty">Ma’lumot yuklanmoqda...</p>
+                        </div>
                     </section>
                 </div>
-                <p class="dashboard-data-note">Ko‘rishlar bo‘yicha reyting mavjud jamlangan hisoblagichdan tuziladi. Kunlik va oylik grafik uchun alohida vaqt belgili ko‘rishlar tarixi kerak bo‘ladi.</p>
+                <p class="dashboard-data-note">Kunlik grafiklar yozuvlarning yaratilgan sanasiga asoslanadi. Ko‘rishlar soni faqat jami hisoblagichda saqlanadi va kino grafigida umumiy ko‘rinishda beriladi.</p>
             </section>
 
             <section id="moviesTab" class="tab-content">
@@ -162,6 +243,17 @@
                 <div id="adsList" class="ads-list"></div>
             </section>
 
+            <section id="googleDriveTab" class="tab-content super-admin-only" hidden>
+                <p class="eyebrow">Faqat Super Admin</p>
+                <h2>Google Drive</h2>
+                <div class="admin-panel">
+                    <p>Google Drive hisobingizni ulang. Fayllar ommaga ochilmaydi.</p>
+                    <p id="googleDriveStatus" role="status">Ulanish holati tekshirilmoqda...</p>
+                    <button type="button" class="submit-btn" id="googleDriveConnectBtn">Google Drive'ni ulash</button>
+                    <p id="googleDriveMessage" class="form-message" role="status"></p>
+                </div>
+            </section>
+
             <section id="settingsTab" class="tab-content super-admin-only" hidden>
                 <p class="eyebrow">Faqat Super Admin</p><h2>Global tizim sozlamalari</h2>
                 <form id="settingsForm" class="admin-panel ad-form">
@@ -173,8 +265,11 @@
                     <div class="form-group"><label for="loginAttemptLimit">Kirish urinishlari limiti (1–100)</label><input id="loginAttemptLimit" name="login_attempt_limit" type="number" min="1" max="100" required></div>
                     <div class="form-group"><label for="loginWindowMinutes">Limit amal qilish vaqti, daqiqa (1–1440)</label><input id="loginWindowMinutes" name="login_window_minutes" type="number" min="1" max="1440" required></div>
                     <div class="social-links-manager">
-                        <div class="admin-subheader"><div><p class="eyebrow">Sayt havolalari</p><h3>Ijtimoiy tarmoqlar</h3></div><button id="addSocialLinkBtn" class="secondary-btn" type="button">+ Havola qo‘shish</button></div>
-                        <p>Instagram, Telegram va boshqa sahifalar havolasini shu yerdan almashtiring. Faqat HTTPS manzillar qabul qilinadi.</p>
+                        <div class="social-links-heading">
+                            <div><p class="eyebrow">Sayt havolalari</p><h3>Ijtimoiy tarmoqlar</h3></div>
+                            <button id="addSocialLinkBtn" class="secondary-btn" type="button">+ Havola qo‘shish</button>
+                        </div>
+                        <p class="social-links-help">12 tagacha havola qo‘shishingiz mumkin. Faqat HTTPS manzillar qabul qilinadi. Ro‘yxat bo‘sh bo‘lsa, ijtimoiy tugmalar ko‘rsatilmaydi.</p>
                         <input type="hidden" id="socialLinksJson" name="social_links_json" value="[]">
                         <div id="socialLinksEditor" class="social-links-editor"></div>
                     </div>
@@ -209,6 +304,12 @@
             <div class="form-group"><label for="movieYear">Yil</label><input type="number" id="movieYear" name="year" min="1888" max="2100" required></div>
             <div class="form-group"><label for="movieDescription">Tavsif</label><textarea id="movieDescription" name="description" maxlength="5000" rows="4"></textarea></div>
             <div class="form-group"><label for="moviePoster">Poster (JPG, PNG yoki WebP, 10 MB gacha)</label><input type="file" id="moviePoster" name="poster" accept="image/jpeg,image/png,image/webp"></div>
+            <div class="form-group super-admin-only" hidden>
+                <label>Google Drive</label>
+                <button type="button" id="movieDrivePickBtn" class="submit-btn">Google Drive’dan video tanlash</button>
+                <p id="movieDriveSelection" class="form-message" role="status"></p>
+                <button type="button" id="movieDriveClearBtn" class="cancel-btn" hidden>Tanlovni bekor qilish</button>
+            </div>
             <div class="form-group"><label for="movieVideo">Video (MP4 yoki WebM, 6 GB gacha; 8 MB qismlarda yuboriladi)</label><input type="file" id="movieVideo" name="video" accept="video/mp4,video/webm" required></div>
 
 <div class="form-group super-admin-only" id="movieDriveGroup" hidden>
@@ -237,5 +338,6 @@
     <script src="js/auth.js"></script>
     <script src="js/google-drive.js"></script>
     <script src="js/admin.js"></script>
+    <script src="js/google-drive.js"></script>
 </body>
 </html>

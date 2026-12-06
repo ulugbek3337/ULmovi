@@ -64,7 +64,7 @@ try {
     }
     $watchTable = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'watch_progress'")->fetchColumn();
     if ($watchTable !== 'watch_progress') {
-        throw new RuntimeException('v7 to v8 migration did not add watch progress.');
+        throw new RuntimeException('v7 to v9 migration did not add watch progress.');
     }
 
     // Simulate a PR #3 v6 database: watch history exists, while security v7
@@ -85,7 +85,7 @@ try {
     }
     $savedPosition = $pdo->query('SELECT position_seconds FROM watch_progress WHERE user_id = ' . $userId . ' AND movie_id = ' . $movieId)->fetchColumn();
     if ((float)$savedPosition !== 123.5) {
-        throw new RuntimeException('Existing watch history was not preserved during v6 to v8 migration.');
+        throw new RuntimeException('Existing watch history was not preserved during v6 to v9 migration.');
     }
     foreach (['video_processing_jobs', 'registration_attempts', 'watch_progress'] as $tableName) {
         $exists = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = " . $pdo->quote($tableName))->fetchColumn();

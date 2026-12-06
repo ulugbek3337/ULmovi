@@ -97,7 +97,10 @@ function require_movie_exists(PDO $pdo, int $movieId): void
 
 function video_file(PDO $pdo, int $movieId, string $quality): array
 {
-    $statement = $pdo->prepare('SELECT file_path, mime_type, source_type, drive_file_id FROM movie_files WHERE movie_id = ? AND quality = ?');
+    $statement = $pdo->prepare(
+        'SELECT file_path, mime_type, source_type, drive_file_id
+         FROM movie_files WHERE movie_id = ? AND quality = ?'
+    );
     $statement->execute([$movieId, $quality]);
     $file = $statement->fetch();
 
@@ -105,10 +108,24 @@ function video_file(PDO $pdo, int $movieId, string $quality): array
         respond(['success' => false, 'error' => 'Tanlangan video sifati mavjud emas.'], 404);
     }
 
-    $sourceType = $file['source_type'] ?? 'local';
-    $path = $sourceType === 'google_drive' ? '' : resolve_storage_file($file['file_path']);
+    $sourceType = (string)($file['source_type'] ?? 'local');
 
-    return [$path, $file['mime_type'], $sourceType, $file['drive_file_id'] ?? null];
+    if ($sourceType === 'google_drive') {
+        $driveFileId = (string)($file['drive_file_id'] ?? '');
+        if ($driveFileId === '' || strlen($driveFileId) > 256
+            || !preg_match('/^[A-Za-z0-9_-]+$/', $driveFileId)) {
+            respond(['success' => false, 'error' => 'Google Drive fayli topilmadi.'], 404);
+        }
+
+        return ['', (string)$file['mime_type'], 'google_drive', $driveFileId];
+    }
+
+    return [
+        resolve_storage_file((string)$file['file_path']),
+        (string)$file['mime_type'],
+        'local',
+        null,
+    ];
 }
 
 function password_reset_url(string $token): ?string
@@ -1483,7 +1500,101 @@ header('Content-Type: application/json; charset=UTF-8');
             }
             if ($admin['role'] === 'super_admin') {
                 $stats['average_rating'] = round((float)$pdo->query('SELECT COALESCE(AVG(score), 0) FROM ratings')->fetchColumn(), 1);
+
+                $stats['role_breakdown'] = $pdo->query(
+                    'SELECT role, COUNT(*) AS total FROM users GROUP BY role'
+                )->fetchAll(PDO::FETCH_ASSOC);
+
+                $stats['status_breakdown'] = $pdo->query(
+                    'SELECT status, COUNT(*) AS total FROM users GROUP BY status'
+                )->fetchAll(PDO::FETCH_ASSOC);
+
+                $stats['rating_distribution'] = $pdo->query(
+                    'SELECT score, COUNT(*) AS total FROM ratings GROUP BY score ORDER BY score'
+                )->fetchAll(PDO::FETCH_ASSOC);
             }
+
+            $requestedDays = isset($_GET['period_days']) && is_scalar($_GET['period_days'])
+                ? (int)$_GET['period_days']
+                : 30;
+
+            $allowedPeriods = [7, 30, 90, 365];
+            $periodDays = in_array($requestedDays, $allowedPeriods, true)
+                ? $requestedDays
+                : 30;
+
+            $dailyEnd = date('Y-m-d');
+            $dailyStart = date('Y-m-d', strtotime('-' . ($periodDays - 1) . ' days', strtotime($dailyEnd)));
+
+            $previousEnd = date('Y-m-d', strtotime('-1 day', strtotime($dailyStart)));
+            $previousStart = date('Y-m-d', strtotime('-' . ($periodDays - 1) . ' days', strtotime($previousEnd)));
+
+            $dailyDates = [];
+
+            for ($day = strtotime($dailyStart); $day <= strtotime($dailyEnd); $day = strtotime('+1 day', $day)) {
+                $dailyDates[] = date('Y-m-d', $day);
+            }
+
+            $userFilter = $admin['role'] === 'super_admin'
+                ? ''
+                : " AND role = 'user'";
+
+            $dailyQueries = [
+                'users' => "SELECT date(created_at) AS day, COUNT(*) AS total FROM users WHERE date(created_at) BETWEEN ? AND ?$userFilter GROUP BY date(created_at)",
+                'movies' => 'SELECT date(created_at) AS day, COUNT(*) AS total FROM movies WHERE date(created_at) BETWEEN ? AND ? GROUP BY date(created_at)',
+                'comments' => 'SELECT date(created_at) AS day, COUNT(*) AS total FROM comments WHERE date(created_at) BETWEEN ? AND ? GROUP BY date(created_at)',
+                'likes' => 'SELECT date(created_at) AS day, COUNT(*) AS total FROM likes WHERE date(created_at) BETWEEN ? AND ? GROUP BY date(created_at)',
+            ];
+
+            if ($admin['role'] === 'super_admin') {
+                $dailyQueries['downloads'] = 'SELECT date(created_at) AS day, COUNT(*) AS total FROM download_events WHERE date(created_at) BETWEEN ? AND ? GROUP BY date(created_at)';
+                $dailyQueries['ratings'] = 'SELECT date(created_at) AS day, COUNT(*) AS total FROM ratings WHERE date(created_at) BETWEEN ? AND ? GROUP BY date(created_at)';
+                $dailyQueries['activity'] = 'SELECT date(created_at) AS day, COUNT(*) AS total FROM activity_logs WHERE date(created_at) BETWEEN ? AND ? GROUP BY date(created_at)';
+            }
+
+            $dailySeries = [];
+            $previousTotals = [];
+
+            foreach ($dailyQueries as $metric => $query) {
+                $values = array_fill_keys($dailyDates, 0);
+
+                $statement = $pdo->prepare($query);
+                $statement->execute([$dailyStart, $dailyEnd]);
+
+                foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                    $date = $row['day'] ?? '';
+                    if (isset($values[$date])) {
+                        $values[$date] = (int)$row['total'];
+                    }
+                }
+
+                $dailySeries[$metric] = array_values($values);
+
+                $previousStatement = $pdo->prepare($query);
+                $previousStatement->execute([$previousStart, $previousEnd]);
+
+                $previousRows = $previousStatement->fetchAll(PDO::FETCH_ASSOC);
+                $previousTotals[$metric] = array_sum(
+                    array_map(static fn(array $row): int => (int)$row['total'], $previousRows)
+                );
+            }
+
+            $stats['daily_activity'] = [
+                'dates' => $dailyDates,
+                'series' => $dailySeries,
+            ];
+
+            $stats['period_days'] = $periodDays;
+            $stats['current_period'] = [
+                'start' => $dailyStart,
+                'end' => $dailyEnd,
+            ];
+            $stats['previous_period'] = [
+                'start' => $previousStart,
+                'end' => $previousEnd,
+            ];
+            $stats['previous_totals'] = $previousTotals;
+
             respond(['success' => true, 'data' => $stats]);
 
         case 'admin_upload_init':
@@ -1612,89 +1723,93 @@ header('Content-Type: application/json; charset=UTF-8');
             'project_number' => $driveConfig['project_number'],
         ]);
 
-    case 'admin_add_drive_movie':
-        require_method('POST');
-        $admin = require_super_admin($pdo);
+        case 'admin_add_drive_movie':
+            require_method('POST');
+            $admin = require_admin($pdo);
+            require_super_admin($pdo);
 
-        $title = trim((string) ($_POST['title'] ?? ''));
-        $genre = trim((string) ($_POST['genre'] ?? ''));
-        $year = filter_var($_POST['year'] ?? null, FILTER_VALIDATE_INT);
-        $description = trim((string) ($_POST['description'] ?? ''));
-        $driveFileId = trim((string) ($_POST['drive_file_id'] ?? ''));
+            $title = trim(post_string('title'));
+            $genre = trim(post_string('genre'));
+            $year = filter_var(post_string('year'), FILTER_VALIDATE_INT);
+            $description = trim(post_string('description'));
+            $driveFileId = trim(post_string('drive_file_id'));
 
-        if ($title === '' || mb_strlen($title) > 180
-            || $genre === '' || mb_strlen($genre) > 80
-            || !$year || $year < 1888 || $year > ((int) date('Y') + 10)
-            || mb_strlen($description) > 5000
-            || !preg_match('/^[a-zA-Z0-9_-]{10,200}$/', $driveFileId)) {
-            respond(['success' => false, 'error' => 'Kiritilgan film ma’lumotlari noto‘g‘ri.'], 422);
-        }
+            $allowedGenres = ['action', 'comedy', 'drama', 'thriller', 'animation', 'documentary', 'romance', 'adventure', 'other'];
 
-        $driveFile = ulmovi_google_drive_file_metadata($driveFileId);
-        $driveSize = (int) ($driveFile['size'] ?? 0);
-
-        if ($driveSize < 1 || $driveSize > 6 * 1024 * 1024 * 1024) {
-            respond(['success' => false, 'error' => 'Video hajmi ruxsat etilgan chegaradan tashqarida.'], 422);
-        }
-
-        $posterPath = null;
-        if (isset($_FILES['poster'])
-            && (int) ($_FILES['poster']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
-            $posterPath = save_upload(
-                $_FILES['poster'],
-                ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'],
-                10 * 1024 * 1024,
-                'posters'
-            );
-        }
-
-        try {
-            $pdo->beginTransaction();
-
-            $statement = $pdo->prepare(
-                'INSERT INTO movies (title, genre, year, description, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)'
-            );
-            $statement->execute([$title, $genre, $year, $description]);
-            $movieId = (int) $pdo->lastInsertId();
-
-            if ($posterPath !== null) {
-                $pdo->prepare('UPDATE movies SET poster_path = ? WHERE id = ?')
-                    ->execute([$posterPath, $movieId]);
+            if ($title === '' || mb_strlen($title) > 200
+                || !in_array($genre, $allowedGenres, true)
+                || $year === false || $year < 1888 || $year > (int)date('Y') + 10
+                || mb_strlen($description) > 5000
+                || $driveFileId === '' || strlen($driveFileId) > 256
+                || !preg_match('/^[A-Za-z0-9_-]+$/', $driveFileId)) {
+                respond(['success' => false, 'error' => 'Kino ma’lumotlari yoki Google Drive fayli noto‘g‘ri.'], 422);
             }
 
-            $fileStatement = $pdo->prepare(
-                "INSERT INTO movie_files
-                 (movie_id, quality, file_path, mime_type, file_size, created_at, source_type, drive_file_id)
-                 VALUES (?, 'original', '', ?, ?, CURRENT_TIMESTAMP, 'google_drive', ?)"
-            );
-            $fileStatement->execute([
-                $movieId,
-                $driveFile['mime_type'],
-                $driveSize,
-                $driveFileId,
-            ]);
-
-            record_activity($pdo, $admin['id'], 'movie_added_from_google_drive', (string) $movieId);
-            $pdo->commit();
-        } catch (Throwable $exception) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
+            try {
+                $driveFile = ulmovi_google_drive_file_metadata($driveFileId);
+            } catch (Throwable $exception) {
+                error_log('ULmovi Drive movie validation failed: ' . $exception->getMessage());
+                respond(['success' => false, 'error' => 'Google Drive videosini tekshirib bo‘lmadi. Faylga kirish huquqini tekshiring.'], 422);
             }
-            if (is_string($posterPath) && $posterPath !== '') {
-                try {
-                    @unlink(resolve_storage_file($posterPath));
-                } catch (Throwable $ignored) {
+
+            if ($driveFile['size'] < 1 || $driveFile['size'] > 6 * 1024 * 1024 * 1024) {
+                respond(['success' => false, 'error' => 'Video hajmi 6 GB chegarasidan katta yoki noto‘g‘ri.'], 422);
+            }
+
+            $poster = null;
+            if (isset($_FILES['poster']) && ($_FILES['poster']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                $poster = save_upload($_FILES['poster'], [
+                    'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp',
+                ], 10 * 1024 * 1024, 'posters');
+            }
+
+            try {
+                $pdo->beginTransaction();
+
+                $statement = $pdo->prepare(
+                    'INSERT INTO movies(title, genre, year, description, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)'
+                );
+                $statement->execute([$title, $genre, $year, $description]);
+                $movieId = (int)$pdo->lastInsertId();
+
+                $statement = $pdo->prepare(
+                    "INSERT INTO movie_files
+                     (movie_id, quality, file_path, mime_type, file_size, created_at, source_type, drive_file_id)
+                     VALUES (?, 'original', '', ?, ?, CURRENT_TIMESTAMP, 'google_drive', ?)"
+                );
+                $statement->execute([
+                    $movieId,
+                    $driveFile['mime_type'],
+                    $driveFile['size'],
+                    $driveFile['id'],
+                ]);
+
+                if ($poster !== null) {
+                    $pdo->prepare('UPDATE movies SET poster_path = ? WHERE id = ?')
+                        ->execute([$poster['path'], $movieId]);
                 }
-            }
-            throw $exception;
-        }
 
-        respond([
-            'success' => true,
-            'message' => 'Film Google Drive orqali qo‘shildi.',
-            'movie_id' => $movieId,
-        ], 201);
+                record_activity($pdo, $admin['id'], 'movie_added_from_google_drive', (string)$movieId);
+                $pdo->commit();
+            } catch (Throwable $exception) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                if ($poster !== null) {
+                    try {
+                        @unlink(resolve_storage_file($poster['path']));
+                    } catch (Throwable) {
+                    }
+                }
+                throw $exception;
+            }
+
+            respond([
+                'success' => true,
+                'message' => 'Google Drive videosidan kino qo‘shildi.',
+                'movie_id' => $movieId,
+            ], 201);
 
     case 'admin_update_movie':
             require_method('POST');
